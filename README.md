@@ -97,3 +97,32 @@ python3 compare_disturbance.py \
 
 **Important:** Figures 5–8 in the report are created based on the analysis CSVs. The current `analysis.py` creates a combined six-panel figure (`metrics_vs_penetration.png`) and other diagnostic plots, but does **not** generate those four standalone report figures under their report figure numbers. Recreating their exact formatting requires the original plotting steps. The commands above reproduce their underlying numerical data.
 
+
+## Enhanced experiments (final project)
+
+Original defaults are retained. Use separate output directories for every parameter setting; run IDs do not encode every setting. Penetrations are fractions (0 0.2 0.5 0.7), not percentages. Install dependencies with `python3 -m pip install -r requirements.txt`.
+
+```bash
+python3 verify_integrated.py
+python3 run_simulation.py --seeds 1 2 3 4 5 --paired-tracking --recovery-window 180 --fine-detectors --out enhanced_braking
+python3 run_simulation.py --seeds 1 2 3 4 5 --paired-tracking --recovery-window 180 --fine-detectors --no-disturbance --out enhanced_no_braking
+python3 compare_vehicle_trajectories.py --with-braking enhanced_braking --without-braking enhanced_no_braking --out enhanced_paired
+python3 analysis.py --results enhanced_braking
+```
+
+Paired tracking records the same event and follower cohort in the no-braking control without applying braking. Compare stable arrival request IDs and common timestamps. Positive deficit means the braking run is slower. Affected = peak deficit >= 1 m/s; recovery = deficit <= 0.5 m/s for five seconds after peak. These are proposed analysis thresholds, distinct from the legacy pre-event-speed metrics (which retain their original strict >1 m/s threshold). Early exits and observation-window censoring are reported separately; recovery fractions are observed fractions, not estimates of eventual recovery. The comparison rejects mismatched event identities or settings. No-braking runs with paired tracking have a reference event and legacy profile, not an imposed disturbance.
+
+Optional `--event-radius 200` restricts selection to within 200 m of the target at the scheduled time; if no candidate exists the event is absent and paired comparison rejects that run. Event speed, front gap and leader speed are recorded. Five-second detectors are supplementary and do not change the 30-second control loop.
+
+Ramp diagnostics split front and rear braking rejections (first failed condition per attempt). The merge safety rule is unchanged. Test demand and controller sensitivity separately:
+
+```bash
+for demand in 1600 1800 2000; do
+  python3 run_simulation.py --penetrations 0 --seeds 1 2 3 4 5 --mainline-demand "$demand" --out "demand_${demand}"
+done
+for headway in 0.9 1.05 1.2 1.5; do
+  python3 run_simulation.py --penetrations 0.7 --seeds 1 2 3 4 5 --cv-headway "$headway" --out "headway_${headway}"
+done
+```
+
+New outputs: `paired_trajectories.csv`, `detectors_5s.csv`, `paired_followers.csv`, `paired_vehicle_summary.csv`. Legacy report reproduction commands above remain available. No acceleration-lane model or calibrated CACC law is introduced. The smoke test is not external validation.
