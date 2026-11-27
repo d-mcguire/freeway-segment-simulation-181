@@ -39,6 +39,8 @@ class SimulationStats:
     ramp_blocked_front: int = 0
     ramp_blocked_rear: int = 0
     ramp_blocked_braking: int = 0
+    ramp_blocked_front_braking: int = 0
+    ramp_blocked_rear_braking: int = 0
     ramp_meter_waiting: int = 0
 
 
@@ -120,6 +122,7 @@ def check_ramp_merge(vehicles, new_vehicle, stats):
         )
 
         if merge_acceleration < -MAX_MERGE_BRAKING_MPS2:
+            stats.ramp_blocked_front_braking += 1
             stats.ramp_blocked_braking += 1
             return False
 
@@ -136,6 +139,7 @@ def check_ramp_merge(vehicles, new_vehicle, stats):
         )
 
         if follower_acceleration < -MAX_MERGE_BRAKING_MPS2:
+            stats.ramp_blocked_rear_braking += 1
             stats.ramp_blocked_braking += 1
             return False
 
