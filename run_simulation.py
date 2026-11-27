@@ -22,7 +22,7 @@ import csv
 import json
 import random
 import time
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 from pathlib import Path
 
 import ramp_simulation as rs
@@ -75,6 +75,12 @@ class Scenario:
     obs_delay_intervals: int = 0
     obs_count_noise_sd: float = 0.0
 
+    recovery_window_s: float = 60.0
+    paired_tracking: bool = False
+    cv_headway: float = CV_PARAMS.T
+    cv_acceleration: float = CV_PARAMS.a
+    event_radius_m: float = 0.0
+    fine_detectors: bool = False
     save_trajectories: bool = False
     traj_interval_s: float = 1.0
 
@@ -137,7 +143,11 @@ def run_scenario(sc, out_root="results", verbose=True):
     forecaster = ForecastManager(sensor_ids, interval_s, horizon_intervals=2)
     ramp_ctrl = make_ramp_controller(sc.ramp_control, sc.fixed_meter_vph,
                                      sc.meter_sensor)
-    acc = ACCController(ACCConfig(actuator_lag_s=sc.actuator_lag_s,
+    cv_params = replace(CV_PARAMS, T=sc.cv_headway, a=sc.cv_acceleration)
+    fine = create_detectors() if sc.fine_detectors else []
+    for det in fine:
+        det.interval_s = 5.0
+    acc = ACCController(ACCConfig(cv_params=cv_params, actuator_lag_s=sc.actuator_lag_s,
                                   sensor_dropout_prob=sc.sensor_dropout_prob))
     stats = rs.SimulationStats()
 
@@ -162,6 +172,7 @@ def run_scenario(sc, out_root="results", verbose=True):
     # Disturbance bookkeeping
     dist_id, dist_t0 = None, None
     tracked, tracked_pre, tracked_series, rank_of = [], {}, {}, {}
+    paired_rows = []
     disturbance_info = {
         "scenario_id": sc.scenario_id, "seed": s,
         "vehicle_id": None, "start_time_s": None,
@@ -180,10 +191,10 @@ def run_scenario(sc, out_root="results", verbose=True):
 
             # ---- 1. arrivals --------------------------------------------
             if arr_main.random() < p_main:
-                queue_main.append({"t_req": t, "u": tag_main.random()})
+                queue_main.append({"t_req": t, "u": tag_main.random(), "request_id": f"M{step}"})
                 stats.mainline_requested += 1
             if arr_ramp.random() < p_ramp:
-                queue_ramp.append({"t_req": t, "u": tag_ramp.random()})
+                queue_ramp.append({"t_req": t, "u": tag_ramp.random(), "request_id": f"R{step}"})
                 stats.ramp_requested += 1
 
             # ---- 2. mainline admission and ramp release -----------------
@@ -191,13 +202,13 @@ def run_scenario(sc, out_root="results", verbose=True):
                 ent = queue_main[0]
                 is_cv = ent["u"] < sc.cv_penetration
                 veh = rs.create_mainline_vehicle(next_id, vehicles)
-                veh.params = CV_PARAMS if is_cv else HDV_PARAMS
+                veh.params = cv_params if is_cv else HDV_PARAMS
                 if rs.can_enter_mainline(vehicles, veh, stats):
                     vehicles.append(veh)
                     queue_main.pop(0)
                     stats.mainline_admitted += 1
                     meta[next_id] = {"t_req": ent["t_req"], "x0": 0.0,
-                                     "is_cv": is_cv, "t_exit": None}
+                                     "is_cv": is_cv, "t_exit": None, "request_id": ent["request_id"]}
                     if is_cv:
                         cv_ids.add(next_id)
                     next_id += 1
@@ -217,13 +228,13 @@ def run_scenario(sc, out_root="results", verbose=True):
                         if ahead:
                             entry_speed = min(ahead, key=lambda c: c.position_m).speed_mps
                     veh = Vehicle(next_id, ramp_x, entry_speed,
-                                  CV_PARAMS if is_cv else HDV_PARAMS)
+                                  cv_params if is_cv else HDV_PARAMS)
                     if rs.check_ramp_merge(vehicles, veh, stats):
                         vehicles.append(veh)
                         queue_ramp.pop(0)
                         stats.ramp_merged += 1
                         meta[next_id] = {"t_req": ent["t_req"], "x0": ramp_x,
-                                         "is_cv": is_cv, "t_exit": None}
+                                         "is_cv": is_cv, "t_exit": None, "request_id": ent["request_id"]}
                         if is_cv:
                             cv_ids.add(next_id)
                         next_id += 1
@@ -235,9 +246,11 @@ def run_scenario(sc, out_root="results", verbose=True):
             vehicles.sort(key=lambda c: c.position_m, reverse=True)
 
             # ---- disturbance vehicle selection ---------------------------
-            if sc.disturbance and dist_id is None and t >= sc.disturbance_time_s:
+            if (sc.disturbance or sc.paired_tracking) and dist_id is None and t >= sc.disturbance_time_s and (not sc.event_radius_m or step == round(sc.disturbance_time_s / dt)):
                 cands = [c for c in vehicles
                          if c.vehicle_id not in cv_ids and c.position_m < ramp_x]
+                if sc.event_radius_m:
+                    cands = [c for c in cands if abs(c.position_m - sc.disturbance_target_m) <= sc.event_radius_m]
                 if cands:
                     d = min(cands, key=lambda c: abs(c.position_m - sc.disturbance_target_m))
                     dist_id, dist_t0 = d.vehicle_id, t
@@ -245,6 +258,11 @@ def run_scenario(sc, out_root="results", verbose=True):
                         vehicle_id=dist_id, start_time_s=t,
                         start_position_m=d.position_m,
                         start_speed_mps=d.speed_mps)
+                    idx = vehicles.index(d)
+                    lead = vehicles[idx-1] if idx else None
+                    disturbance_info.update(request_id=meta[dist_id]["request_id"], applied=int(sc.disturbance),
+                        front_gap_m=None if lead is None else lead.position_m-lead.params.length-d.position_m,
+                        leader_speed_mps=None if lead is None else lead.speed_mps)
                     behind = [c for c in vehicles if c.position_m < d.position_m]
                     behind.sort(key=lambda c: c.position_m, reverse=True)
                     tracked = [c.vehicle_id for c in behind[:N_TRACKED]]
@@ -252,6 +270,8 @@ def run_scenario(sc, out_root="results", verbose=True):
                         rank_of[c.vehicle_id] = r
                         tracked_pre[c.vehicle_id] = c.speed_mps
                         tracked_series[c.vehicle_id] = []
+                        if sc.paired_tracking:
+                            paired_rows.append(dict(request_id=meta[c.vehicle_id]["request_id"], rank=r, time_s=round(t, 6), speed_mps=c.speed_mps, position_m=c.position_m, acceleration_mps2=c.accel_mps2, is_cv=int(c.vehicle_id in cv_ids)))
 
             # ---- 3. accelerations (all from the same time-t state) -------
             accels = []
@@ -262,7 +282,7 @@ def run_scenario(sc, out_root="results", verbose=True):
                 else:
                     a = (idm_accel(car.speed_mps, None, 0.0, car.params)
                          if leader is None else follower_accel(car, leader))
-                if (car.vehicle_id == dist_id
+                if (sc.disturbance and car.vehicle_id == dist_id
                         and dist_t0 <= t < dist_t0 + sc.brake_duration_s):
                     a = min(a, sc.brake_accel_mps2)   # braking is a floor: never softer than IDM
                     disturbance_info["braking_steps"] += 1
@@ -284,6 +304,11 @@ def run_scenario(sc, out_root="results", verbose=True):
             # ---- 4. detectors ---------------------------------------------
             for det in detectors:
                 det.update(previous_positions, vehicles, dt)
+
+            for det in fine:
+                det.update(previous_positions, vehicles, dt)
+                if (step + 1) % round(5.0 / dt) == 0:
+                    det.record_interval(now)
 
             if (step + 1) % interval_steps == 0:
                 for sid, det in zip(sensor_ids, detectors):
@@ -329,12 +354,14 @@ def run_scenario(sc, out_root="results", verbose=True):
                                   "mainline_queue": len(queue_main),
                                   "vehicles_on_road": len(vehicles)})
 
-            if tracked:
+            if tracked and now <= dist_t0 + sc.recovery_window_s + 1e-8:
                 by_id = {c.vehicle_id: c for c in vehicles}
                 for vid in tracked:
                     c = by_id.get(vid)
                     if c is not None:
                         tracked_series[vid].append((now, c.speed_mps))
+                        if sc.paired_tracking:
+                            paired_rows.append(dict(request_id=meta[vid]["request_id"], rank=rank_of[vid], time_s=round(now, 6), speed_mps=c.speed_mps, position_m=c.position_m, acceleration_mps2=c.accel_mps2, is_cv=int(vid in cv_ids)))
 
             if sc.save_trajectories and (step + 1) % traj_steps == 0:
                 for c in vehicles:
@@ -401,7 +428,7 @@ def run_scenario(sc, out_root="results", verbose=True):
             series = tracked_series[vid]
             pre = tracked_pre[vid]
             after = [(tt, v) for tt, v in series
-                     if dist_t0 < tt <= dist_t0 + DISTURBANCE_WINDOW_S]
+                     if dist_t0 < tt <= dist_t0 + sc.recovery_window_s]
             if not after:
                 continue
             t_min, v_min = min(after, key=lambda p: p[1])
@@ -433,6 +460,7 @@ def run_scenario(sc, out_root="results", verbose=True):
                 "first_response_s": (None if first_response_s is None
                                      else round(first_response_s, 2)),
                 "last_observed_time_s": round(after[-1][0], 2),
+                "recovery_status": ("unaffected" if dip <= AFFECTED_DIP_MPS else "recovered" if rec_t is not None else "exit_censored" if meta[vid]["t_exit"] is not None and meta[vid]["t_exit"] <= dist_t0 + sc.recovery_window_s else "window_censored"),
                 "recovery_after_min_s": None if rec_t is None else round(rec_t - t_min, 1),
                 "recovered_at_s": None if rec_t is None else round(rec_t, 1)})
 
@@ -501,6 +529,8 @@ def run_scenario(sc, out_root="results", verbose=True):
         "ramp_blocked_front": stats.ramp_blocked_front,
         "ramp_blocked_rear": stats.ramp_blocked_rear,
         "ramp_blocked_braking": stats.ramp_blocked_braking,
+        "ramp_blocked_front_braking": stats.ramp_blocked_front_braking,
+        "ramp_blocked_rear_braking": stats.ramp_blocked_rear_braking,
         "mean_meter_rate_vph": (
             sum(c["value"] for c in ctrl_log if c["value"] is not None)
             / max(1, sum(1 for c in ctrl_log if c["value"] is not None))
@@ -545,6 +575,10 @@ def run_scenario(sc, out_root="results", verbose=True):
     write_csv(out_dir / "queues.csv", queue_log)
     write_csv(out_dir / "disturbance_profile.csv", profile_rows)
     write_csv(out_dir / "disturbance_event.csv", [disturbance_info])
+    if sc.paired_tracking:
+        write_csv(out_dir / "paired_trajectories.csv", paired_rows)
+    if fine:
+        write_csv(out_dir / "detectors_5s.csv", [dict(sensor_id=f"D{i+1}", **r) for i,d in enumerate(fine) for r in d.records])
     if sc.save_trajectories:
         write_csv(out_dir / "trajectories.csv", traj_log)
     with open(out_dir / "summary.json", "w") as f:
@@ -592,7 +626,17 @@ def main():
     ap.add_argument("--out", default="results")
     ap.add_argument("--quick", action="store_true",
                     help="short smoke test: 600 s, disturbance at 400 s")
+    ap.add_argument("--recovery-window", type=float, default=60.0)
+    ap.add_argument("--paired-tracking", action="store_true")
+    ap.add_argument("--cv-headway", type=float, default=CV_PARAMS.T)
+    ap.add_argument("--cv-acceleration", type=float, default=CV_PARAMS.a)
+    ap.add_argument("--event-radius", type=float, default=0.0)
+    ap.add_argument("--fine-detectors", action="store_true")
     args = ap.parse_args()
+    if any(not 0 <= p <= 1 for p in args.penetrations):
+        ap.error("penetrations must be fractions from 0 to 1")
+    if min(args.recovery_window, args.cv_headway, args.cv_acceleration) <= 0 or args.event_radius < 0:
+        ap.error("window, headway and acceleration must be positive; radius nonnegative")
 
     if args.quick:
         args.duration, args.warmup, args.disturbance_time = 600.0, 200.0, 400.0
@@ -618,6 +662,9 @@ def main():
                     obs_missing_prob=args.obs_missing,
                     obs_delay_intervals=args.obs_delay,
                     obs_count_noise_sd=args.obs_noise,
+                    recovery_window_s=args.recovery_window, paired_tracking=args.paired_tracking,
+                    cv_headway=args.cv_headway, cv_acceleration=args.cv_acceleration,
+                    event_radius_m=args.event_radius, fine_detectors=args.fine_detectors,
                     save_trajectories=args.trajectories and i == 0)
                 rows.append(run_scenario(sc, out))
 
