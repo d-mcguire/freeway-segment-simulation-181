@@ -1,3 +1,4 @@
+[README (1).md](https://github.com/user-attachments/files/35536339/README.1.md)
 
 # freeway-segment-simulation-181
 CEE 181 project: 3-mile single-lane freeway, IDM car-following, metered on-ramp
@@ -126,3 +127,12 @@ done
 ```
 
 New outputs: `paired_trajectories.csv`, `detectors_5s.csv`, `paired_followers.csv`, `paired_vehicle_summary.csv`. Legacy report reproduction commands above remain available. No acceleration-lane model or calibrated CACC law is introduced. The smoke test is not external validation.
+
+### Paired outcome plots and fine detector comparison
+Run from the project root after generating the existing paired results:
+```bash
+python3 analysis_paired.py --paired enhanced_paired --out paired_analysis_mile2
+python3 analysis_paired.py --paired mile1_paired --out paired_analysis_mile1
+python3 compare_disturbance.py --with-braking mile1_braking --without-braking mile1_no_braking --interval 5 --out mile1_detector_5s
+```
+The outcome tables include pooled follower percentages and individual seed results. Recovery time is the onset of the sustained recovery interval measured from the imposed event, among observed recoveries only. Censoring is not proof of failed recovery. The five-second detector intervals are still longer than the three-second pulse. The three-mile freeway and original 30-second controller intervals are unchanged.
