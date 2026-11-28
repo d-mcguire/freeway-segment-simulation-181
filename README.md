@@ -99,40 +99,99 @@ python3 compare_disturbance.py \
 **Important:** Figures 5–8 in the report are created based on the analysis CSVs. The current `analysis.py` creates a combined six-panel figure (`metrics_vs_penetration.png`) and other diagnostic plots, but does **not** generate those four standalone report figures under their report figure numbers. Recreating their exact formatting requires the original plotting steps. The commands above reproduce their underlying numerical data.
 
 
-## Enhanced experiments (final project)
+## Final project: complete reproduction workflow
 
-Original defaults are retained. Use separate output directories for every parameter setting; run IDs do not encode every setting. Penetrations are fractions (0 0.2 0.5 0.7), not percentages. Install dependencies with `python3 -m pip install -r requirements.txt`.
+Run from the repository root. Install dependencies with `python3 -m pip install -r requirements.txt`. Use fresh output directories to avoid mixing runs. All experiments retain the three-mile single-lane freeway, ramp at mile 2.5, fixed ramp control, 0.1 s simulation step, 1200 s duration, 300 s warm-up and reference event at 600 s. CV penetrations are fractions, not percentages.
+
+### Verification and platoon experiments
 
 ```bash
+python3 -m py_compile *.py
+python3 verify_idm.py
 python3 verify_integrated.py
-python3 run_simulation.py --seeds 1 2 3 4 5 --paired-tracking --recovery-window 180 --fine-detectors --out enhanced_braking
-python3 run_simulation.py --seeds 1 2 3 4 5 --paired-tracking --recovery-window 180 --fine-detectors --no-disturbance --out enhanced_no_braking
-python3 compare_vehicle_trajectories.py --with-braking enhanced_braking --without-braking enhanced_no_braking --out enhanced_paired
-python3 analysis.py --results enhanced_braking
+python3 platoon_experiment.py
 ```
 
-Paired tracking records the same event and follower cohort in the no-braking control without applying braking. Compare stable arrival request IDs and common timestamps. Positive deficit means the braking run is slower. Affected = peak deficit >= 1 m/s; recovery = deficit <= 0.5 m/s for five seconds after peak. These are proposed analysis thresholds, distinct from the legacy pre-event-speed metrics (which retain their original strict >1 m/s threshold). Early exits and observation-window censoring are reported separately; recovery fractions are observed fractions, not estimates of eventual recovery. The comparison rejects mismatched event identities or settings. No-braking runs with paired tracking have a reference event and legacy profile, not an imposed disturbance.
-
-Optional `--event-radius 200` restricts selection to within 200 m of the target at the scheduled time; if no candidate exists the event is absent and paired comparison rejects that run. Event speed, front gap and leader speed are recorded. Five-second detectors are supplementary and do not change the 30-second control loop.
-
-Ramp diagnostics split front and rear braking rejections (first failed condition per attempt). The merge safety rule is unchanged. Test demand and controller sensitivity separately:
+### Paired braking-location experiments (80 runs)
 
 ```bash
-for demand in 1600 1800 2000; do
-  python3 run_simulation.py --penetrations 0 --seeds 1 2 3 4 5 --mainline-demand "$demand" --out "demand_${demand}"
-done
-for headway in 0.9 1.05 1.2 1.5; do
-  python3 run_simulation.py --penetrations 0.7 --seeds 1 2 3 4 5 --cv-headway "$headway" --out "headway_${headway}"
+for mile in 2 1; do
+  prefix=enhanced
+  if [ "$mile" = 1 ]; then prefix=mile1; fi
+  python3 run_simulation.py --penetrations 0 0.2 0.5 0.7 --seeds 1 2 3 4 5 --mainline-demand 2000 --ramp-demand 400 --cv-headway 1.05 --disturbance-mile "$mile" --paired-tracking --recovery-window 180 --fine-detectors --out "${prefix}_braking" || break
+  python3 run_simulation.py --penetrations 0 0.2 0.5 0.7 --seeds 1 2 3 4 5 --mainline-demand 2000 --ramp-demand 400 --cv-headway 1.05 --disturbance-mile "$mile" --paired-tracking --recovery-window 180 --fine-detectors --no-disturbance --out "${prefix}_no_braking" || break
+  python3 compare_vehicle_trajectories.py --with-braking "${prefix}_braking" --without-braking "${prefix}_no_braking" --out "${prefix}_paired" || break
+  python3 analysis.py --results "${prefix}_braking" || break
+  python3 analysis.py --results "${prefix}_no_braking" || break
+  python3 analysis_paired.py --paired "${prefix}_paired" --out "paired_analysis_mile${mile}" || break
+  python3 compare_disturbance.py --with-braking "${prefix}_braking" --without-braking "${prefix}_no_braking" --interval 5 --out "${prefix}_detector_5s" || break
 done
 ```
 
-New outputs: `paired_trajectories.csv`, `detectors_5s.csv`, `paired_followers.csv`, `paired_vehicle_summary.csv`. Legacy report reproduction commands above remain available. No acceleration-lane model or calibrated CACC law is introduced. The smoke test is not external validation.
+### ACC headway sensitivity (20 additional runs)
 
-### Paired outcome plots and fine detector comparison
-Run from the project root after generating the existing paired results:
+Reuse the 70% CV mile 1 baseline at 1.05 s. Vary only ACC desired headway.
+
 ```bash
-python3 analysis_paired.py --paired enhanced_paired --out paired_analysis_mile2
-python3 analysis_paired.py --paired mile1_paired --out paired_analysis_mile1
-python3 compare_disturbance.py --with-braking mile1_braking --without-braking mile1_no_braking --interval 5 --out mile1_detector_5s
+for headway in 1.20 1.50; do
+  python3 run_simulation.py --penetrations 0.7 --seeds 1 2 3 4 5 --mainline-demand 2000 --ramp-demand 400 --cv-headway "$headway" --disturbance-mile 1.0 --paired-tracking --recovery-window 180 --fine-detectors --out "headway_${headway}_braking" || break
+  python3 run_simulation.py --penetrations 0.7 --seeds 1 2 3 4 5 --mainline-demand 2000 --ramp-demand 400 --cv-headway "$headway" --disturbance-mile 1.0 --paired-tracking --recovery-window 180 --fine-detectors --no-disturbance --out "headway_${headway}_no_braking" || break
+  python3 analysis.py --results "headway_${headway}_braking" || break
+  python3 analysis.py --results "headway_${headway}_no_braking" || break
+  python3 compare_vehicle_trajectories.py --with-braking "headway_${headway}_braking" --without-braking "headway_${headway}_no_braking" --out "headway_${headway}_paired" || break
+  python3 analysis_paired.py --paired "headway_${headway}_paired" --out "headway_${headway}_analysis" || break
+  python3 compare_disturbance.py --with-braking "headway_${headway}_braking" --without-braking "headway_${headway}_no_braking" --interval 5 --out "headway_${headway}_detector_5s" || break
+done
 ```
-The outcome tables include pooled follower percentages and individual seed results. Recovery time is the onset of the sustained recovery interval measured from the imposed event, among observed recoveries only. Censoring is not proof of failed recovery. The five-second detector intervals are still longer than the three-second pulse. The three-mile freeway and original 30-second controller intervals are unchanged.
+
+### Traffic demand sensitivity (30 additional runs)
+
+Reuse the 2000/400 veh/h mile 1 baseline. Compare 0% and 70% CV under braking only.
+
+```bash
+for pair in 1800_400 1600_400 2000_200; do
+  python3 run_simulation.py --penetrations 0 0.7 --seeds 1 2 3 4 5 --mainline-demand "${pair%_*}" --ramp-demand "${pair#*_}" --cv-headway 1.05 --disturbance-mile 1.0 --paired-tracking --recovery-window 180 --fine-detectors --out "sensitivity_demand_${pair}" || break
+  python3 analysis.py --results "sensitivity_demand_${pair}" || break
+done
+```
+
+### Recovery-window sensitivity and final figures
+
+No additional simulations are needed. Keep all preceding output directories in the repository root.
+
+```bash
+python3 analysis_recovery_windows.py
+python3 analysis_final.py
+```
+
+The recovery-window script recomputes outcomes at 30, 60, 120 and 180 s and checks the 180 s results against existing paired outcomes. Expected outputs: 32 pooled rows and 160 seed-level rows in `recovery_window_analysis/`. The final script creates 17 PNG figures and 11 CSV tables in `final_analysis/`, assuming all four platoon figures are present.
+
+| Final figure file | Content |
+|---|---|
+| `01_geometry.png` | Freeway geometry and detector locations |
+| `02_speeds_*.png` | Four platoon response plots |
+| `03_penetration.png` | Throughput and mean delay per request |
+| `04_queue_evolution.png` | Upstream and ramp queues |
+| `05_paired_example.png` | Illustrative seed 1, 70% CV paired trajectories |
+| `06_affected.png` | Affected percentage and mean peak deficit |
+| `07_recovery.png` | Observed recovery and censoring |
+| `08_detector.png` | Mean run maximum detector deficit |
+| `09_headway_efficiency.png` | Headway, throughput and total delay |
+| `10_headway_recovery.png` | Headway and paired outcomes |
+| `11_demand_efficiency.png` | Demand, throughput and total delay |
+| `12_demand_queues.png` | Final upstream and ramp queues |
+| `13_window_mile*.png` | Two observation-window plots |
+
+Tables in `final_analysis/`: `baseline_runs.csv`, `baseline_summary.csv`, `paired_outcomes.csv`, `detector_runs.csv`, `headway_runs.csv`, `headway_summary.csv`, `headway_recovery.csv`, `demand_runs.csv`, `demand_summary.csv`, `recovery_windows.csv`, `platoon_summary.csv`. Headway and demand traffic tables include additional baseline penetration rates; filter to the intended rates for sensitivity comparisons.
+
+### Interpretation and limitations
+
+- Traffic plots use means and sample standard deviations across five seeds. Total delay (veh-h) differs from mean delay (s/request).
+- Paired tracking uses stable arrival request IDs and common timestamps. Positive speed deficit means the braking run is slower. Affected means peak deficit >= 1 m/s; recovery means deficit <= 0.5 m/s sustained for five seconds after peak. Recovery time is the onset of the sustained interval relative to the event. Pooled affected percentages use tracked followers as denominator; recovery and censoring use affected followers. Mean recovery time includes observed recoveries only.
+- Legacy pre-event-speed metrics use different definitions and are not directly comparable to paired outcomes. Window-specific peak and affected classifications are recomputed, so recovery percentages are not cumulative recovery probabilities. Censoring is not proof of failed recovery.
+- Five-second detector aggregation does not fully resolve a three-second pulse and does not change the 30-second controller interval. Detector differences may include subsequent traffic interactions.
+- Ramp rejection counters record the first failed condition per attempt, not unique vehicles. The instantaneous merge model does not represent an acceleration lane. ACC is represented by modified IDM parameters, not a calibrated CACC law.
+- Demand experiments use constant demand and braking only; they do not isolate braking effects or demonstrate queue dissipation following a within-run demand reduction. Headway sensitivity is tested at 70% CV only.
+- Numerical verification and conservation checks are not empirical validation or a comprehensive collision-safety proof.
+
+Keep generated result folders and ZIP archives locally unless deliberately publishing selected outputs. Commit source files and documentation explicitly rather than using `git add .`.
