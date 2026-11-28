@@ -195,3 +195,7 @@ Tables in `final_analysis/`: `baseline_runs.csv`, `baseline_summary.csv`, `paire
 - Numerical verification and conservation checks are not empirical validation or a comprehensive collision-safety proof.
 
 Keep generated result folders and ZIP archives locally unless deliberately publishing selected outputs. Commit source files and documentation explicitly rather than using `git add .`.
+
+## One-command reproduction
+
+Run `bash reproduce_all.sh` from the repository root to reproduce all 170 simulation runs, 17 final figures, and 11 CSV tables. Use a fresh checkout or archive existing results before running.
