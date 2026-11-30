@@ -199,3 +199,14 @@ Keep generated result folders and ZIP archives locally unless deliberately publi
 ## One-command reproduction
 
 Run `bash reproduce_all.sh` from the repository root to reproduce all 170 simulation runs, 17 final figures, and 11 CSV tables. Use a fresh checkout or archive existing results before running.
+
+### Demonstration video
+
+Animated comparison of 0% CV vs 70% CV (same seed, same braking event at mile 1.0).
+Vehicles are colored by speed lost relative to a matched no-braking run.
+
+    python3 make_demo_video.py        # writes demo_video.mp4 (about 90 s of video, about 2 min to render)
+
+Needs ffmpeg (writes a .gif if ffmpeg is missing). On first run the script creates its own
+input folders (`demo_runs/`, `demo_ctrl/`) with `run_simulation.py --trajectories`.
+Options: `--start`, `--end`, `--speedup`, `--seed`, `--out`.
