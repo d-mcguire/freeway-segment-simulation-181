@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.zip
+results/
+results_*/
+enhanced_*/
+mile1_*/
+headway_*/
+sensitivity_demand_*/
+paired_analysis_*/
+disturbance_comparison/
+recovery_window_analysis/
+final_analysis/
+demo_runs/
+demo_ctrl/
+demo_video.*
+final_verification.txt
