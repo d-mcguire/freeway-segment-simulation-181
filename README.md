@@ -178,9 +178,3 @@ bash reproduce_all.sh                          # or run only the results_with_br
  
 These mid-report metrics use the legacy 60 s window definitions. Use `final_analysis/` for the final report.
  
-## Repository hygiene
- 
-Do not commit result folders, ZIP archives, `demo_runs/`, `demo_ctrl/` or `demo_video.mp4` (see `.gitignore`). Commit source files and
-documentation explicitly rather than using `git add .`. If a file named `analysis_recovery_windows` (no extension) is present, delete it: it is a
-stray copy of `compare_vehicle_trajectories.py`.
- 
